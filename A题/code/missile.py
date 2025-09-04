@@ -3,6 +3,7 @@ import matplotlib.pyplot as plt
 from mpl_toolkits.mplot3d import Axes3D
 from scipy.optimize import minimize
 import time
+from typing import List
 
 # 定义常量
 GRAVITY = 9.8  # 重力加速度 m/s^2
@@ -10,6 +11,9 @@ SMOKE_SINK_SPEED = 3  # 烟幕下沉速度 m/s
 SMOKE_EFFECTIVE_RADIUS = 10  # 烟幕有效半径 m
 SMOKE_EFFECTIVE_TIME = 20  # 烟幕有效时间 s
 MISSILE_SPEED = 300  # 导弹速度 m/s
+
+MAX_UAV_SPEED = 140  # 无人机最大速度 m/s
+MIN_UAV_SPEED = 70  # 无人机最小速度 m/s
 
 
 class Point3D:
@@ -21,7 +25,7 @@ class Point3D:
         self.z = z
 
     def __str__(self):
-        return f"({self.x}, {self.y}, {self.z})"
+        return f"Point=({self.x}, {self.y}, {self.z})"
 
     def to_array(self):
         return np.array([self.x, self.y, self.z])
@@ -34,6 +38,32 @@ class Point3D:
         return Point3D(arr[0], arr[1], arr[2])
 
 
+class Direction:
+    """方向类"""
+
+    def __init__(self, x, y, z):
+        """通过三个分量构造方向向量"""
+        norm = np.sqrt(x**2 + y**2 + z**2)
+        if norm == 0:
+            self.x = 0
+            self.y = 0
+            self.z = 0
+        self.x = x / norm
+        self.y = y / norm
+        self.z = z / norm
+
+    @classmethod
+    def from_vector(cls, vector):
+        """通过向量构造方向向量"""
+        norm = np.linalg.norm(vector)
+        if norm == 0:
+            return cls(0, 0, 0)
+        return cls(vector[0] / norm, vector[1] / norm, vector[2] / norm)
+
+    def __repr__(self):
+        return f"Direction(x={self.x:.3f}, y={self.y:.3f}, z={self.z:.3f})"
+
+
 class Missile:
     """导弹类"""
 
@@ -41,16 +71,14 @@ class Missile:
         self.name = name
         self.position = position
         self.speed = MISSILE_SPEED
+        self.direction = Direction.from_vector(np.array([0, 0, 0]) - position.to_array())  # 指向原点(假目标)
         self.trajectory = []  # 存储导弹轨迹
 
     def position_at_time(self, t, start_time=0):
-        """计算导弹在时间t的位置（假设直线飞行）"""
-        # 简化为匀速直线运动，实际可能需要更复杂的模型
-        direction = np.array([0, 0, 0]) - self.position.to_array()  # 指向原点(假目标)
-        direction = direction / np.linalg.norm(direction)  # 单位化
-
+        """计算导弹在时间t的位置"""
+        # 匀速直线运动
         distance_traveled = self.speed * (t - start_time)
-        new_pos = self.position.to_array() + direction * distance_traveled
+        new_pos = self.position.to_array() + self.direction * distance_traveled
         return Point3D.from_array(new_pos)
 
     def simulate_trajectory(self, time_points, start_time=0):
@@ -58,29 +86,89 @@ class Missile:
         self.trajectory = [self.position_at_time(t, start_time) for t in time_points]
         return self.trajectory
 
+class SmokeGrenade:
+    """烟幕弹类"""
+
+    def __init__(self, id: int, drop_position: Point3D, velocity: float, direction: Direction):
+        self.id = id
+        self.drop_position = drop_position
+        assert velocity <= MAX_UAV_SPEED or velocity >= MIN_UAV_SPEED, "invalid velocity"
+        self.init_velocity = velocity
+        assert direction.z == 0, "invalid direction" # 方向必须水平
+        self.init_direction = direction
+        self.drop_time = -1  # 投放时间，由无人机设置
+        self.detonation_time = -1 # 起爆时间，由无人机设置
+        self.smoke_centers = [Point3D]  # 存储烟幕中心随时间变化的位置，每个时间点对应一个烟幕弹位置
+        self.detonation_x = self.drop_position.x + self.init_velocity * self.init_direction.x * (self.detonation_time - self.drop_time)
+        self.detonation_y = self.drop_position.y + self.init_velocity * self.init_direction.y * (self.detonation_time - self.drop_time)
+
+    # 给定时间t，返回烟幕中心位置
+    def get_smoke_center(self, t):
+        # 烟幕弹尚未投放
+        if t < self.drop_time:
+            return None
+
+        # 烟幕弹尚未引爆
+        if t < self.detonation_time:
+            fall_time = t - self.drop_time # 下落时间
+            # 自由落体运动
+            z = self.drop_position.z - 0.5 * GRAVITY * fall_time ** 2
+            if z <= 0:
+                z = 0
+            # 平抛运动
+            x = self.drop_position.x + self.init_velocity * self.init_direction.x * fall_time 
+            y = self.drop_position.y + self.init_velocity * self.init_direction.y * fall_time
+            return Point3D(x, y, z)
+
+        # 烟幕已引爆并下沉
+        else:
+            smoke_duration = t - self.detonation_time # 烟幕存在时间
+            # 烟幕有效期内
+            if smoke_duration <= SMOKE_EFFECTIVE_TIME:
+                fall_during_detonation = 0.5 * GRAVITY * (self.detonation_time - self.drop_time) ** 2
+                if fall_during_detonation <= 0:
+                    z = 0
+                else:
+                    z = self.drop_position.z - fall_during_detonation - SMOKE_SINK_SPEED * smoke_duration
+                return Point3D(self.detonation_x, self.detonation_y, z)
+            # 烟幕已失效
+            else:
+                return None
+
+    def simulate_smoke(self, time_points):
+        """返回烟幕中心的列表"""
+        self.smoke_centers = []
+        for t in time_points:
+            self.smoke_centers.append(self.get_smoke_center(t))
+        return self.smoke_centers
+
+    def is_effective_at_time(self, t):
+        """判断烟幕在时间t是否有效"""
+        return t - self.detonation_time <= SMOKE_EFFECTIVE_TIME
+
 
 class UAV:
     """无人机类"""
 
-    def __init__(self, name, position, speed, direction):
+    def __init__(self, name: str, position: Point3D, speed: float, direction: Direction, num_smokes: int, smoke_grenades: List[SmokeGrenade]):
         self.name = name
         self.position = position
         self.speed = speed
         self.direction = direction
-        self.smoke_grenades = []  # 挂载的烟幕弹
+        self.num_smokes = num_smokes
         self.last_drop_time = -float('inf')  # 上次投弹时间
+        self.smoke_grenades = smoke_grenades  # 挂载的烟幕弹
 
-    def load_smoke_grenades(self, count):
-        """装载烟幕弹"""
-        self.smoke_grenades = [SmokeGrenade(i, self.position, self.speed, self.direction) for i in range(count)]
-
-    def drop_smoke_grenade(self, drop_time, detonation_time=None):
+    def drop_smoke_grenade(self, drop_time, detonation_time):
         """投放烟幕弹"""
         if drop_time - self.last_drop_time < 1:
             raise ValueError("投弹间隔必须至少1秒")
 
         if not self.smoke_grenades:
             raise ValueError("没有可用的烟幕弹")
+        
+        if detonation_time < drop_time:
+            raise ValueError("起爆时间必须大于投放时间")
 
         smoke = self.smoke_grenades.pop(0)
         smoke.drop_time = drop_time
@@ -89,54 +177,6 @@ class UAV:
 
         self.last_drop_time = drop_time
         return smoke
-
-
-class SmokeGrenade:
-    """烟幕弹类"""
-
-    def __init__(self, id, drop_position, velocity, direction):
-        self.id = id
-        self.drop_position = drop_position
-        self.velocity = velocity
-        self.drop_time = None
-        self.detonation_time = None
-        self.smoke_centers = []  # 存储烟幕中心随时间变化的位置
-
-    def simulate_smoke(self, time_points):
-        """模拟烟幕扩散和下沉"""
-        self.smoke_centers = []
-
-        for t in time_points:
-            if t < self.detonation_time:
-                # 烟幕弹尚未引爆
-                fall_time = t - self.drop_time
-                if fall_time < 0:
-                    z = self.drop_position.z
-                else:
-                    # 自由落体运动
-                    z = self.drop_position.z - 0.5 * GRAVITY * fall_time ** 2
-                    # 平抛运动
-
-                self.smoke_centers.append(Point3D(self.drop_position.x, self.drop_position.y, z))
-            else:
-                # 烟幕已引爆并下沉
-                smoke_duration = t - self.detonation_time
-                if smoke_duration <= SMOKE_EFFECTIVE_TIME:
-                    # 烟幕有效期内
-                    fall_during_detonation = 0.5 * GRAVITY * (self.detonation_time - self.drop_time) ** 2
-                    z = self.drop_position.z - fall_during_detonation - SMOKE_SINK_SPEED * smoke_duration
-                    self.smoke_centers.append(Point3D(self.drop_position.x, self.drop_position.y, z))
-                else:
-                    # 烟幕已失效
-                    self.smoke_centers.append(None)
-
-        return self.smoke_centers
-
-    def is_effective_at_time(self, t):
-        """判断烟幕在时间t是否有效"""
-        if t < self.detonation_time:
-            return False
-        return t - self.detonation_time <= SMOKE_EFFECTIVE_TIME
 
 
 class Target:
