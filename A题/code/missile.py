@@ -268,184 +268,316 @@ class Simulation:
     def __init__(self):
         self.missiles = []
         self.uavs = []
-        self.smoke_grenades = []
-        self.uav_directions = []
         self.target = Target()
         self.time_points = []
-        self.num_smokes_per_uav = 1
-        self.num_uavs = 1
+        self.num_smokes_per_uav_config = {} # 配置每个无人机投放的烟幕弹数量
+        self.total_smoke_grenades_available = [] # 初始可用的所有烟幕弹实例
 
-    def initialize(self):
-        """初始化模拟环境"""
+    def initialize(self, uav_configs: List[dict], missile_configs: List[dict], target_config: dict = None):
+        """
+        初始化模拟环境
+        uav_configs: [{"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": 100, "direction_angle_deg": 90, "num_smokes": 1}]
+        missile_configs: [{"name": "M1", "initial_pos": M1_INIT_POS}]
+        target_config: {"position": TARGET_POS, "radius": TARGET_RADIUS, "height": TARGET_HEIGHT}
+        """
+        # 创建目标
+        if target_config:
+            self.target = Target(
+                Point3D.from_array(target_config["position"]),
+                target_config["radius"],
+                target_config["height"]
+            )
+        else:
+            self.target = Target(Point3D.from_array(TARGET_POS), TARGET_RADIUS, TARGET_HEIGHT)
+
+
         # 创建导弹
-        self.missiles = [
-            Missile("M1", Point3D(20000, 0, 2000))
-            # Missile("M2", Point3D(19000, 600, 2100)),
-            # Missile("M3", Point3D(18000, -600, 1900))
-        ]
+        self.missiles = []
+        for m_config in missile_configs:
+            self.missiles.append(Missile(m_config["name"], Point3D.from_array(m_config["initial_pos"])))
 
-        # 预创建烟幕弹
-        num_smokes = self.num_smokes_per_uav * self.num_uavs
-        self.smoke_grenades = [SmokeGrenade(i) for i in range(num_smokes)]
+        # 预创建所有烟幕弹实例，并分配给无人机
+        self.total_smoke_grenades_available = []
+        self.uavs = []
+        smoke_id_counter = 0
+        for uav_config in uav_configs:
+            num_smokes = uav_config.get("num_smokes", 0)
+            uav_smokes = [SmokeGrenade(smoke_id_counter + i) for i in range(num_smokes)]
+            self.total_smoke_grenades_available.extend(uav_smokes)
+            
+            # UAV方向可以是一个角度（deg）或者一个Direction对象
+            if "direction_angle_deg" in uav_config:
+                angle_rad = np.deg2rad(uav_config["direction_angle_deg"])
+                direction_vec = np.array([np.cos(angle_rad), np.sin(angle_rad), 0])
+                uav_direction = Direction.from_array(direction_vec)
+            elif "direction_vec" in uav_config:
+                uav_direction = Direction.from_array(uav_config["direction_vec"])
+            else:
+                uav_direction = Direction(0,0,0) # 默认方向
 
-        # 创建无人机
-        self.uav_directions = [
-            Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
-        ]
+            uav = UAV(
+                uav_config["name"],
+                Point3D.from_array(uav_config["initial_pos"]),
+                uav_config["speed"],
+                uav_direction,
+                uav_smokes # 将预创建的烟幕弹分配给无人机
+            )
+            self.uavs.append(uav)
+            self.num_smokes_per_uav_config[uav.name] = num_smokes
 
-        self.uavs = [
-            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120, self.uav_directions[0], self.smoke_grenades[0:1]),
-            # UAV("FY2", Point3D(12000, 1400, 1400)),
-            # UAV("FY3", Point3D(6000, -3000, 700)),
-            # UAV("FY4", Point3D(11000, 2000, 1800)),
-            # UAV("FY5", Point3D(13000, -2000, 1300))
-        ]
-
-        # 创建真目标
-        self.target = Target(Point3D.from_array(TARGET_POS), TARGET_RADIUS, TARGET_HEIGHT)
 
     def set_time_points(self, start_time, end_time, step=0.1):
         """设置时间点"""
         self.time_points = np.arange(start_time, end_time, step)
 
-    def run_simulation(self, drop_times, detonation_times):
-        """运行模拟"""
-        if len(drop_times) != len(detonation_times) or len(drop_times) != len(self.uavs) * self.num_smokes_per_uav:
-            raise ValueError("投弹时间和起爆时间数量不匹配")
+    def run_simulation(self, all_drop_times: List[float], all_detonation_times: List[float]):
+        """
+        运行模拟
+        all_drop_times: 所有烟幕弹的投放时间列表
+        all_detonation_times: 所有烟幕弹的起爆时间列表
+        """
+        total_expected_smokes = sum(self.num_smokes_per_uav_config.values())
+        if len(all_drop_times) != total_expected_smokes or len(all_detonation_times) != total_expected_smokes:
+            print(f"Error: Expected {total_expected_smokes} smoke grenade parameters, got {len(all_drop_times)} drop times and {len(all_detonation_times)} detonation times.")
+            return None, None
 
-        # 清空之前的烟幕弹
-        # self.smoke_grenades = []
-
-        # 投放烟幕弹
-        smoke_idx = 0
+        # 重置无人机和烟幕弹状态，以便重复运行模拟
         for uav in self.uavs:
-            for i in range(self.num_smokes_per_uav):
-                try:
-                    smoke = uav.drop_smoke_grenade(drop_times[smoke_idx], detonation_times[smoke_idx])
-                    smoke_idx += 1
-                except ValueError as e:
-                    print(f"投放烟幕弹失败: {e}")
-                    return None
+            uav.last_drop_time = -float('inf')
+            # 重新分配烟幕弹，确保每次模拟都是干净的状态
+            uav.available_smoke_grenades = [s for s in self.total_smoke_grenades_available if s.id < sum(self.num_smokes_per_uav_config[u.name] for u in self.uavs if u.name <= uav.name) and s.id >= sum(self.num_smokes_per_uav_config[u.name] for u in self.uavs if u.name < uav.name)]
+            uav.dropped_smoke_grenades = [] # 清空已投放的
 
+        current_smoke_idx = 0
+        dropped_smoke_grenades_in_sim = [] # 本次模拟中实际投放的烟幕弹
+
+        for uav in self.uavs:
+            num_smokes_for_this_uav = self.num_smokes_per_uav_config.get(uav.name, 0)
+            for i in range(num_smokes_for_this_uav):
+                drop_time = all_drop_times[current_smoke_idx]
+                detonation_time = all_detonation_times[current_smoke_idx]
+                try:
+                    # 更新无人机的速度和方向（如果它们是优化参数的话，需要在调用前设置）
+                    # For Q2, UAV speed and direction are part of the optimization solution
+                    # For Q3, Q4, Q5, UAV speed and direction might be fixed or come from other parts of the solution
+                    
+                    smoke = uav.drop_smoke_grenade(drop_time, detonation_time)
+                    dropped_smoke_grenades_in_sim.append(smoke)
+                    current_smoke_idx += 1
+                except ValueError as e:
+                    print(f"投放烟幕弹失败 for {uav.name}: {e}. drop_time={drop_time}, detonation_time={detonation_time}")
+                    return None, None
+        
         # 模拟导弹轨迹
         missile_trajectories = []
         for missile in self.missiles:
             trajectory = missile.simulate_trajectory(self.time_points)
             missile_trajectories.append(trajectory)
-        
-        for missile in self.missiles:
-            for pos in missile.trajectory:
-                print(pos)
 
         # 模拟烟幕
-        for smoke in self.smoke_grenades:
-            smoke.simulate_smoke(self.time_points)
-
-        for index, time_point in enumerate(self.time_points):
-            print(time_point)
-            print(smoke.smoke_centers[int(index)])
+        for smoke in dropped_smoke_grenades_in_sim:
+            if smoke.drop_time == -1: # 如果因为某些原因没有被投放
+                smoke.smoke_centers = [None] * len(self.time_points)
+            else:
+                smoke.simulate_smoke(self.time_points)
 
         # 评估遮蔽效果
-        results = []
+        all_missiles_obscured_results = []
         for i, missile in enumerate(self.missiles):
-            obscured = self.target.is_obscured(missile_trajectories[i], self.smoke_grenades, self.time_points)
-            results.append(obscured)
+            obscured = self.target.is_obscured(missile_trajectories[i], dropped_smoke_grenades_in_sim, self.time_points)
+            all_missiles_obscured_results.append(obscured)
 
-        return results
+        return all_missiles_obscured_results, dropped_smoke_grenades_in_sim
 
-    def evaluate_solution(self, solution):
-        """评估一个解的效果"""
-        # 解的前半部分是投弹时间，后半部分是起爆时间
-        n = len(solution) // 2
-        drop_times = solution[:n]
-        detonation_times = solution[n:]
+    def evaluate_solution_q2(self, solution):
+        """
+        评估一个解的效果，用于问题2：优化FY1的速度、方向、投弹时间和起爆时间。
+        solution: [uav_speed, uav_direction_angle_deg, drop_time, detonation_time]
+        """
+        uav_speed = solution[0]
+        uav_direction_angle_deg = solution[1]
+        drop_time = solution[2]
+        detonation_time = solution[3]
 
-        results = self.run_simulation(drop_times, detonation_times)
+        # 设置无人机FY1的参数
+        # 重新初始化模拟，这样每次评估都能使用更新的UAV参数
+        # 确保每次迭代都重新创建UAV实例，更新其速度和方向
+        uav_configs = [
+            {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": uav_speed, "direction_angle_deg": uav_direction_angle_deg, "num_smokes": 1}
+        ]
+        missile_configs = [{"name": "M1", "initial_pos": M1_INIT_POS}]
+        self.initialize(uav_configs, missile_configs)
+        
+        # 重新设置烟幕弹的可用列表，确保是新的实例，或者重置状态
+        # 因为UAV在initialize里重新创建，其携带的smoke_grenades也是新的实例
+        # 并且run_simulation会从uav.available_smoke_grenades中pop
+        
+        all_drop_times = [drop_time]
+        all_detonation_times = [detonation_time]
+
+        results, _ = self.run_simulation(all_drop_times, all_detonation_times)
         if results is None:
-            return float('inf')
+            return float('inf') # 返回一个大值表示无效解
 
         # 计算总的有效遮蔽时间
         total_obscured_time = 0
-        for obscured in results:
-            # 计算每个导弹被遮蔽的时间比例
+        for obscured in results: # 只有一个导弹 M1
             obscured_count = sum(obscured)
             total_obscured_time += obscured_count * (self.time_points[1] - self.time_points[0])
 
         # 我们希望最大化遮蔽时间，所以返回负值用于最小化
         return -total_obscured_time
 
-    # def find_optimal_strategy(self, initial_guess, bounds):
-    #     """寻找最优策略"""
-    #     result = minimize(self.evaluate_solution, initial_guess, bounds=bounds, method='L-BFGS-B')
-    #     return result
+    def evaluate_solution_q3(self, solution):
+        """
+        评估一个解的效果，用于问题3：FY1投放3枚烟幕弹，优化投弹时间和起爆时间。
+        solution: [drop_time_1, drop_time_2, drop_time_3, detonation_time_1, detonation_time_2, detonation_time_3]
+        FY1的速度和方向是固定的
+        """
+        num_smokes = 3
+        drop_times = solution[:num_smokes]
+        detonation_times = solution[num_smokes:]
 
-    # def visualize(self, missile_idx=0):
-    #     """可视化模拟结果"""
-    #     fig = plt.figure(figsize=(12, 10))
-    #     ax = fig.add_subplot(111, projection='3d')
+        # 固定FY1的速度和方向 (例如使用问题2优化出的最优值，或者一个默认值)
+        # 这里假设使用一个预设的、相对合理的固定速度和方向
+        fixed_uav_speed = 100 # 可以调整
+        fixed_uav_direction_angle_deg = 180 # 可以调整
 
-    #     # 绘制导弹轨迹
-    #     missile_trajectory = self.missiles[missile_idx].trajectory
-    #     xs = [p.x for p in missile_trajectory]
-    #     ys = [p.y for p in missile_trajectory]
-    #     zs = [p.z for p in missile_trajectory]
-    #     ax.plot(xs, ys, zs, 'r-', label='Missile Trajectory')
+        uav_configs = [
+            {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": fixed_uav_speed, "direction_angle_deg": fixed_uav_direction_angle_deg, "num_smokes": num_smokes}
+        ]
+        missile_configs = [{"name": "M1", "initial_pos": M1_INIT_POS}]
+        self.initialize(uav_configs, missile_configs)
 
-    #     # 绘制烟幕
-    #     for smoke in self.smoke_grenades:
-    #         xs = [p.x if p else np.nan for p in smoke.smoke_centers]
-    #         ys = [p.y if p else np.nan for p in smoke.smoke_centers]
-    #         zs = [p.z if p else np.nan for p in smoke.smoke_centers]
-    #         ax.plot(xs, ys, zs, 'b--', alpha=0.5, label='Smoke Center' if smoke.id == 0 else "")
+        results, _ = self.run_simulation(drop_times, detonation_times)
+        if results is None:
+            return float('inf')
 
-    #     # 绘制目标
-    #     target_points = self.target.sample_points
-    #     xs = [p.x for p in target_points]
-    #     ys = [p.y for p in target_points]
-    #     zs = [p.z for p in target_points]
-    #     ax.scatter(xs, ys, zs, c='g', marker='o', label='Target Points')
+        total_obscured_time = 0
+        for obscured in results: # 只有一个导弹 M1
+            obscured_count = sum(obscured)
+            total_obscured_time += obscured_count * (self.time_points[1] - self.time_points[0])
 
-    #     ax.set_xlabel('X')
-    #     ax.set_ylabel('Y')
-    #     ax.set_zlabel('Z')
-    #     ax.legend()
+        return -total_obscured_time
 
-    #     plt.title(f'Simulation for {self.missiles[missile_idx].name}')
-    #     plt.show()
+    def evaluate_solution_q4(self, solution):
+        """
+        评估一个解的效果，用于问题4：FY1、FY2、FY3各投放1枚烟幕弹，优化投弹时间和起爆时间。
+        solution: [drop_time_fy1, drop_time_fy2, drop_time_fy3, det_time_fy1, det_time_fy2, det_time_fy3]
+        无人机速度和方向固定
+        """
+        num_uavs = 3
+        num_smokes_per_uav = 1
+        all_drop_times = solution[:num_uavs * num_smokes_per_uav]
+        all_detonation_times = solution[num_uavs * num_smokes_per_uav:]
 
+        # 固定无人机的速度和方向
+        fixed_uav_speed = 100 # 示例速度
+        # 假设无人机初始方向是朝向目标的简化方向
+        fy1_dir = Direction.from_array(TARGET_POS - FY1_INIT_POS)
+        fy2_dir = Direction.from_array(TARGET_POS - FY2_INIT_POS)
+        fy3_dir = Direction.from_array(TARGET_POS - FY3_INIT_POS)
+
+
+        uav_configs = [
+            {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": fixed_uav_speed, "direction_vec": fy1_dir.to_array(), "num_smokes": 1},
+            {"name": "FY2", "initial_pos": FY2_INIT_POS, "speed": fixed_uav_speed, "direction_vec": fy2_dir.to_array(), "num_smokes": 1},
+            {"name": "FY3", "initial_pos": FY3_INIT_POS, "speed": fixed_uav_speed, "direction_vec": fy3_dir.to_array(), "num_smokes": 1},
+        ]
+        missile_configs = [{"name": "M1", "initial_pos": M1_INIT_POS}]
+        self.initialize(uav_configs, missile_configs)
+
+        results, _ = self.run_simulation(all_drop_times, all_detonation_times)
+        if results is None:
+            return float('inf')
+
+        total_obscured_time = 0
+        for obscured in results: # 只有一个导弹 M1
+            obscured_count = sum(obscured)
+            total_obscured_time += obscured_count * (self.time_points[1] - self.time_points[0])
+
+        return -total_obscured_time
+
+    def evaluate_solution_q5(self, solution_params):
+        """
+        评估一个解的效果，用于问题5：5架无人机，每架至多投放3枚烟幕弹，干扰3枚导弹。
+        solution_params: 包含所有无人机的速度、方向、以及所有烟幕弹的投放和起爆时间
+        参数顺序：
+        [uav1_speed, uav1_dir_angle, uav2_speed, uav2_dir_angle, ..., uav5_speed, uav5_dir_angle,
+         drop_time_u1s1, drop_time_u1s2, drop_time_u1s3, drop_time_u2s1, ..., drop_time_u5s3,
+         det_time_u1s1, det_time_u1s2, det_time_u1s3, det_time_u2s1, ..., det_time_u5s3]
+        注意：这里假设每个无人机都带了3枚烟幕弹，如果实际投放少于3枚，需要调整逻辑。
+        为了简化优化，我们先假设每个UAV都带了3枚烟幕弹，并且这些参数都是要优化的。
+        如果某些烟幕弹不投放，可以将其投放时间设置为一个很晚的值（例如sim_end_time + 100）。
+        """
+        num_uavs = 5
+        max_smokes_per_uav = 3
+        total_smokes = num_uavs * max_smokes_per_uav
+
+        # 解析无人机参数
+        uav_speeds = solution_params[0:num_uavs]
+        uav_dir_angles_deg = solution_params[num_uavs : num_uavs * 2]
+
+        # 解析烟幕弹投放时间和起爆时间
+        drop_times_start_idx = num_uavs * 2
+        all_drop_times = solution_params[drop_times_start_idx : drop_times_start_idx + total_smokes]
+        all_detonation_times = solution_params[drop_times_start_idx + total_smokes : drop_times_start_idx + total_smokes * 2]
+
+
+        # 构建UAV配置列表
+        initial_uav_positions = [FY1_INIT_POS, FY2_INIT_POS, FY3_INIT_POS, FY4_INIT_POS, FY5_INIT_POS]
+
+def rad2dir(r):
+    return Direction.from_array(np.array([np.cos(r), np.sin(r), 0]))
 
 # 使用示例
 if __name__ == "__main__":
     # 创建模拟
+    uav_directions = [
+        # Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
+        rad2dir(0.154513)
+    ]
+    uav_speeds = [
+        # 120,
+        139.99
+    ]
     sim = Simulation()
-    sim.initialize()
+    sim.initialize(
+        uav_configs=[
+            {
+                "name": "FY1",
+                "initial_pos": FY1_INIT_POS,
+                "speed": 139.99,
+                "direction_vec": rad2dir(0.154513).to_array(),
+                "num_smokes": 1
+            }
+        ],
+        missile_configs=[
+            {"name": "M1", "initial_pos": M1_INIT_POS}
+        ]
+    )
 
     # 设置时间点（从0到100秒，步长0.1秒）
-    sim.set_time_points(0, 26, 0.1)
+    sim.set_time_points(0, 70, 0.1)
 
     # 定义一个简单的策略（所有无人机在10秒和11秒投弹，立即起爆）
     drop_times = [
-        1.5
+        #1.5
+        0.0242
     ]
     detonation_times = [
-        5.1
+        #5.1
+        0.3694
     ]
 
     # 运行模拟
-    results = sim.run_simulation(drop_times, detonation_times)
+    results, _ = sim.run_simulation(drop_times, detonation_times)
 
     if results:
         for i, missile in enumerate(sim.missiles):
+            # results[i] 是一个布尔列表，表示每个时刻是否被遮蔽
             obscured_count = sum(results[i])
             total_time = len(results[i])
+            print(obscured_count, total_time)
             print(f"{missile.name}: 遮蔽时间比例 {obscured_count / total_time:.2%}")
 
-    # 可视化第一个导弹的模拟结果
-    # sim.visualize(0)
-
-    # 寻找最优策略（需要较长时间）
-    # initial_guess = [10] * 20  # 10个投弹时间和10个起爆时间
-    # bounds = [(0, 100)] * 20  # 所有时间在0到100秒之间
-    # result = sim.find_optimal_strategy(initial_guess, bounds)
-    # print("最优策略:", result.x)
-    # print("最优值:", -result.fun)

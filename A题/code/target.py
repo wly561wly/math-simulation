@@ -20,8 +20,8 @@ class Target:
     def __init__(
         self,
         position: Point3D = Point3D(0, 200, 0),
-        radius: float = 10,
-        height: float = 7,
+        radius: float = 7,
+        height: float = 10,
         num_points: int = 100
     ):
         self.position = position
@@ -93,10 +93,10 @@ class Target:
 
             for point in self.sample_points:
                 point_obscured = False
-                print(point)
+                # print(point)
                 # 检查从导弹到目标点的连线是否经过任何烟幕
                 for smoke in smoke_grenades:
-                    print(f"{t:.1f}",smoke.smoke_centers[t_idx],missile_pos_t)
+                    # print(f"{t:.1f}",smoke.smoke_centers[t_idx],missile_pos_t)
                     if smoke.is_effective_at_time(t) and smoke.smoke_centers[t_idx] is not None:
                         # 计算烟幕中心到连线的距离
                         smoke_center = smoke.smoke_centers[t_idx].to_array()
@@ -124,16 +124,16 @@ class Target:
 
                         # 距离
                         distance = np.linalg.norm(smoke_center - closest_point)
-                        print(f"{t:.1f}", t_idx, smoke.id, distance)
+                        # print(f"{t:.1f}", t_idx, smoke.id, distance)
                         if distance <= SMOKE_EFFECTIVE_RADIUS:
                             point_obscured = True
                             break
-                        print(f"{t:.1f}", point_obscured)
+                        # print(f"{t:.1f}", point_obscured)
 
                 if not point_obscured:
                     all_points_obscured = False
                     break
-
+            # print(f"{t:.2f}", all_points_obscured)
             obscured_times.append(all_points_obscured)
 
         # print("gun",smoke_grenades[0].smoke_centers[int(91)],self.sample_points[1],missile_pos[int(91)])
