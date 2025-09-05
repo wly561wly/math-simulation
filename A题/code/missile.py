@@ -17,8 +17,8 @@ MAX_UAV_SPEED = 140  # 无人机最大速度 m/s
 MIN_UAV_SPEED = 70  # 无人机最小速度 m/s
 
 TARGET_POS = np.array([0, 200, 0])  # 目标位置
-TARGET_RADIUS = 10  # 目标半径
-TARGET_HEIGHT = 7  # 目标高度
+TARGET_RADIUS = 7  # 目标半径
+TARGET_HEIGHT = 10  # 目标高度
 
 FY1_INIT_POS = np.array([17800, 0, 1800])
 FY2_INIT_POS = np.array([12000, 1400, 1400])
@@ -63,6 +63,7 @@ class Direction:
             self.x = 0
             self.y = 0
             self.z = 0
+            return
         self.x = x / norm
         self.y = y / norm
         self.z = z / norm
@@ -96,7 +97,7 @@ class Missile:
         """计算导弹在时间t的位置"""
         # 匀速直线运动
         distance_traveled = self.speed * (t - start_time)
-        new_pos = self.position.to_array() + self.direction * distance_traveled
+        new_pos = self.position.to_array() + self.direction.to_array() * distance_traveled
         return Point3D.from_array(new_pos)
 
     def simulate_trajectory(self, time_points, start_time=0):
@@ -115,7 +116,7 @@ class SmokeGrenade:
         self.detonation_time = float(-1) # 起爆时间，由无人机设置
         self.drop_position = Point3D(1e6, 1e6, 1e6)
         self.detonation_position = Point3D(1e6, 1e6, 1e6)
-        self.smoke_centers = [Point3D]  # 存储烟幕中心随时间变化的位置，每个时间点对应一个烟幕弹位置
+        self.smoke_centers = []  # 存储烟幕中心随时间变化的位置，每个时间点对应一个烟幕弹位置
 
     # 更新起爆位置
     def update_detonation_position(self):
@@ -178,7 +179,7 @@ class UAV:
     def __init__(self, name: str, position: Point3D, speed: float, direction: Direction, smoke_grenades: List[SmokeGrenade]):
         self.name = name
         self.position = position
-        assert speed <= MAX_UAV_SPEED or speed >= MIN_UAV_SPEED, "invalid velocity"
+        assert MIN_UAV_SPEED <= speed <= MAX_UAV_SPEED, "invalid velocity"
         self.speed = speed
         self.direction = direction
         self.last_drop_time = -float('inf')  # 上次投弹时间
@@ -218,33 +219,40 @@ class Target:
         self.sample_points = self.generate_sample_points()
 
     def generate_sample_points(self, num_points=100):
-        """生成目标表面和内部的采样点"""
+        """棋盘式表面采样"""
         points = []
-
-        # 圆柱体底部中心
-        center_bottom = self.position
-        # 圆柱体顶部中心
-        center_top = Point3D(self.position.x, self.position.y, self.position.z + self.height)
-
-        # 添加底部和顶部中心点
-        points.append(center_bottom)
-        points.append(center_top)
-
-        # 添加圆柱体表面点
-        for i in range(num_points - 2):
-            # 随机高度
-            z = np.random.uniform(self.position.z, self.position.z + self.height)
-            # 随机角度
-            angle = np.random.uniform(0, 2 * np.pi)
-            # 随机半径（有些在内部，有些在表面）
-            r = np.random.uniform(0, self.radius)
-
-            x = self.position.x + r * np.cos(angle)
-            y = self.position.y + r * np.sin(angle)
-
-            points.append(Point3D(x, y, z))
-
-        return points
+        
+        # 计算棋盘格的行列数（取平方根近似）
+        grid_size = int(np.sqrt(num_points))
+        
+        # 侧面采样 - 棋盘格分布
+        for i in range(grid_size):
+            z = self.position.z + self.height * i / (grid_size - 1)
+            for j in range(grid_size):
+                angle = 2 * np.pi * j / grid_size
+                x = self.position.x + self.radius * np.cos(angle)
+                y = self.position.y + self.radius * np.sin(angle)
+                points.append(Point3D(x, y, z))
+        
+        # 顶部采样 - 棋盘格分布
+        for i in range(grid_size):
+            r = self.radius * i / (grid_size - 1)
+            for j in range(grid_size):
+                angle = 2 * np.pi * j / grid_size
+                x = self.position.x + r * np.cos(angle)
+                y = self.position.y + r * np.sin(angle)
+                points.append(Point3D(x, y, self.position.z + self.height))
+        
+        # 底部采样 - 同顶部
+        for i in range(grid_size):
+            r = self.radius * i / (grid_size - 1)
+            for j in range(grid_size):
+                angle = 2 * np.pi * j / grid_size
+                x = self.position.x + r * np.cos(angle)
+                y = self.position.y + r * np.sin(angle)
+                points.append(Point3D(x, y, self.position.z))
+        
+        return points[:num_points]  # 确保返回点数不超过num_points
 
     def is_obscured(self, missile_pos: Point3D, smoke_grenades, time_points):
         """判断目标是否被烟幕遮蔽"""
@@ -332,7 +340,7 @@ class Simulation:
         ]
 
         self.uavs = [
-            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120, self.uav_directions[0], self.smoke_grenades[0:0]),
+            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120, self.uav_directions[0], self.smoke_grenades[0:self.num_smokes_per_uav]),
             # UAV("FY2", Point3D(12000, 1400, 1400)),
             # UAV("FY3", Point3D(6000, -3000, 700)),
             # UAV("FY4", Point3D(11000, 2000, 1800)),
@@ -351,8 +359,8 @@ class Simulation:
         if len(drop_times) != len(detonation_times) or len(drop_times) != len(self.uavs) * self.num_smokes_per_uav:
             raise ValueError("投弹时间和起爆时间数量不匹配")
 
-        # 清空之前的烟幕弹
-        self.smoke_grenades = []
+        # # 清空之前的烟幕弹
+        # self.smoke_grenades = []
 
         # 投放烟幕弹
         smoke_idx = 0
