@@ -6,6 +6,9 @@ import time
 from typing import List
 import copy
 
+from geometry import Point3D, Direction
+from target import Target
+
 # 定义常量
 GRAVITY = 9.8  # 重力加速度 m/s^2
 SMOKE_SINK_SPEED = 3  # 烟幕下沉速度 m/s
@@ -29,58 +32,6 @@ FY5_INIT_POS = np.array([13000, -2000, 1300])
 M1_INIT_POS = np.array([20000, 0, 2000])
 M2_INIT_POS = np.array([19000, 600, 2100])
 M3_INIT_POS = np.array([18000, -600, 1900])
-
-
-class Point3D:
-    """三维点类"""
-
-    def __init__(self, x, y, z):
-        self.x = x
-        self.y = y
-        self.z = z
-
-    def __str__(self):
-        return f"Point=({self.x}, {self.y}, {self.z})"
-
-    def to_array(self):
-        return np.array([self.x, self.y, self.z])
-
-    def distance_to(self, other):
-        return np.linalg.norm(self.to_array() - other.to_array())
-
-    @staticmethod
-    def from_array(arr):
-        return Point3D(arr[0], arr[1], arr[2])
-
-
-class Direction:
-    """方向类"""
-
-    def __init__(self, x, y, z):
-        """通过三个分量构造方向向量"""
-        norm = np.sqrt(x**2 + y**2 + z**2)
-        if norm == 0:
-            self.x = 0
-            self.y = 0
-            self.z = 0
-        else:
-            self.x = x / norm
-            self.y = y / norm
-            self.z = z / norm
-
-    @classmethod
-    def from_array(cls, vector):
-        """通过向量构造方向向量"""
-        norm = np.linalg.norm(vector)
-        if norm == 0:
-            return cls(0, 0, 0)
-        return cls(vector[0] / norm, vector[1] / norm, vector[2] / norm)
-    
-    def to_array(self):
-        return np.array([self.x, self.y, self.z])
-
-    def __repr__(self):
-        return f"Direction(x={self.x:.3f}, y={self.y:.3f}, z={self.z:.3f})"
 
 
 class Missile:
@@ -116,7 +67,7 @@ class SmokeGrenade:
         self.detonation_time = float(-1) # 起爆时间，由无人机设置
         self.drop_position = Point3D(1e6, 1e6, 1e6)
         self.detonation_position = Point3D(1e6, 1e6, 1e6)
-        self.smoke_centers = [Point3D]  # 存储烟幕中心随时间变化的位置，每个时间点对应一个烟幕弹位置
+        self.smoke_centers = []  # 存储烟幕中心随时间变化的位置，每个时间点对应一个烟幕弹位置
 
     # 更新起爆位置
     def update_detonation_position(self):
@@ -179,7 +130,7 @@ class UAV:
     def __init__(self, name: str, position: Point3D, speed: float, direction: Direction, smoke_grenades: List[SmokeGrenade]):
         self.name = name
         self.position = position
-        assert speed <= MAX_UAV_SPEED or speed >= MIN_UAV_SPEED, "invalid velocity"
+        assert MIN_UAV_SPEED <= speed <= MAX_UAV_SPEED, "invalid velocity"
         self.speed = speed
         self.direction = direction
         self.last_drop_time = -float('inf')  # 上次投弹时间
@@ -209,95 +160,106 @@ class UAV:
         return smoke
 
 
-class Target:
-    """目标类"""
+# class Target:
+#     """目标类"""
 
-    def __init__(self, position: Point3D=Point3D(0,200,0), radius=10, height=7):
-        self.position = position
-        self.radius = radius
-        self.height = height
-        self.sample_points = self.generate_sample_points()
+#     def __init__(self, position: Point3D=Point3D(0,200,0), radius=10, height=7):
+#         self.position = position
+#         self.radius = radius
+#         self.height = height
+#         self.sample_points = self.generate_sample_points()
 
-    def generate_sample_points(self, num_points=100):
-        """生成目标表面和内部的采样点"""
-        points = []
+#     def generate_sample_points(self, num_points=100):
+#         """棋盘式表面采样"""
+#         points = []
+        
+#         # 计算棋盘格的行列数（取平方根近似）
+#         grid_size = int(np.sqrt(num_points))
+        
+#         # 侧面采样 - 棋盘格分布
+#         for i in range(grid_size):
+#             z = self.position.z + self.height * i / (grid_size - 1)
+#             for j in range(grid_size):
+#                 angle = 2 * np.pi * j / grid_size
+#                 x = self.position.x + self.radius * np.cos(angle)
+#                 y = self.position.y + self.radius * np.sin(angle)
+#                 points.append(Point3D(x, y, z))
+        
+#         # 顶部采样 - 棋盘格分布
+#         for i in range(grid_size):
+#             r = self.radius * i / (grid_size - 1)
+#             for j in range(grid_size):
+#                 angle = 2 * np.pi * j / grid_size
+#                 x = self.position.x + r * np.cos(angle)
+#                 y = self.position.y + r * np.sin(angle)
+#                 points.append(Point3D(x, y, self.position.z + self.height))
+        
+#         # 底部采样 - 同顶部
+#         for i in range(grid_size):
+#             r = self.radius * i / (grid_size - 1)
+#             for j in range(grid_size):
+#                 angle = 2 * np.pi * j / grid_size
+#                 x = self.position.x + r * np.cos(angle)
+#                 y = self.position.y + r * np.sin(angle)
+#                 points.append(Point3D(x, y, self.position.z))
+        
+#         return points[:num_points]  # 确保返回点数不超过num_points
 
-        # 圆柱体底部中心
-        center_bottom = self.position
-        # 圆柱体顶部中心
-        center_top = Point3D(self.position.x, self.position.y, self.position.z + self.height)
+#     def is_obscured(self, missile_pos: Point3D, smoke_grenades, time_points):
+#         """判断目标是否被烟幕遮蔽"""
+#         obscured_times = []
 
-        # 添加底部和顶部中心点
-        points.append(center_bottom)
-        points.append(center_top)
+#         for t_idx, t in enumerate(time_points):
+#             missile_pos_t = missile_pos[t_idx]
+#             all_points_obscured = True
 
-        # 添加圆柱体表面点
-        for i in range(num_points - 2):
-            # 随机高度
-            z = np.random.uniform(self.position.z, self.position.z + self.height)
-            # 随机角度
-            angle = np.random.uniform(0, 2 * np.pi)
-            # 随机半径（有些在内部，有些在表面）
-            r = np.random.uniform(0, self.radius)
+#             for point in self.sample_points:
+#                 point_obscured = False
+#                 print(point)
+#                 # 检查从导弹到目标点的连线是否经过任何烟幕
+#                 for smoke in smoke_grenades:
+#                     print(f"{t:.1f}",smoke.smoke_centers[t_idx],missile_pos_t)
+#                     if smoke.is_effective_at_time(t) and smoke.smoke_centers[t_idx] is not None:
+#                         # 计算烟幕中心到连线的距离
+#                         smoke_center = smoke.smoke_centers[t_idx].to_array()
+#                         missile_pos_arr = missile_pos_t.to_array()
+#                         point_arr = point.to_array()
 
-            x = self.position.x + r * np.cos(angle)
-            y = self.position.y + r * np.sin(angle)
+#                         # 计算点到直线的距离
+#                         line_vec = point_arr - missile_pos_arr
+#                         line_len = np.linalg.norm(line_vec)
+#                         line_dir = line_vec / line_len
 
-            points.append(Point3D(x, y, z))
+#                         # 烟幕中心到直线的向量
+#                         smoke_to_line = smoke_center - missile_pos_arr
 
-        return points
+#                         # 投影长度
+#                         projection = np.dot(smoke_to_line, line_dir)
 
-    def is_obscured(self, missile_pos: Point3D, smoke_grenades, time_points):
-        """判断目标是否被烟幕遮蔽"""
-        obscured_times = []
+#                         # 最近点
+#                         if projection < 0:
+#                             closest_point = missile_pos_arr
+#                         elif projection > line_len:
+#                             closest_point = point_arr
+#                         else:
+#                             closest_point = missile_pos_arr + projection * line_dir
 
-        for t_idx, t in enumerate(time_points):
-            missile_pos_t = missile_pos[t_idx]
-            all_points_obscured = True
+#                         # 距离
+#                         distance = np.linalg.norm(smoke_center - closest_point)
+#                         print(f"{t:.1f}", t_idx, smoke.id, distance)
+#                         if distance <= SMOKE_EFFECTIVE_RADIUS:
+#                             point_obscured = True
+#                             break
+#                         print(f"{t:.1f}", point_obscured)
 
-            for point in self.sample_points:
-                point_obscured = False
-                # 检查从导弹到目标点的连线是否经过任何烟幕
-                for smoke in smoke_grenades:
-                    if smoke.is_effective_at_time(t) and smoke.smoke_centers[t_idx] is not None:
-                        # 计算烟幕中心到连线的距离
-                        smoke_center = smoke.smoke_centers[t_idx].to_array()
-                        missile_pos_arr = missile_pos_t.to_array()
-                        point_arr = point.to_array()
+#                 if not point_obscured:
+#                     all_points_obscured = False
+#                     break
 
-                        # 计算点到直线的距离
-                        line_vec = point_arr - missile_pos_arr
-                        line_len = np.linalg.norm(line_vec)
-                        line_dir = line_vec / line_len
+#             obscured_times.append(all_points_obscured)
 
-                        # 烟幕中心到直线的向量
-                        smoke_to_line = smoke_center - missile_pos_arr
-
-                        # 投影长度
-                        projection = np.dot(smoke_to_line, line_dir)
-
-                        # 最近点
-                        if projection < 0:
-                            closest_point = missile_pos_arr
-                        elif projection > line_len:
-                            closest_point = point_arr
-                        else:
-                            closest_point = missile_pos_arr + projection * line_dir
-
-                        # 距离
-                        distance = np.linalg.norm(smoke_center - closest_point)
-                        if distance <= SMOKE_EFFECTIVE_RADIUS:
-                            point_obscured = True
-                            break
-
-                if not point_obscured:
-                    all_points_obscured = False
-                    break
-
-            obscured_times.append(all_points_obscured)
-
-        # print("gun",smoke_grenades[0].smoke_centers[int(91)],self.sample_points[1],missile_pos[int(91)])
-        return obscured_times
+#         # print("gun",smoke_grenades[0].smoke_centers[int(91)],self.sample_points[1],missile_pos[int(91)])
+#         return obscured_times
 
 
 class Simulation:
