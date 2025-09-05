@@ -63,10 +63,10 @@ class Direction:
             self.x = 0
             self.y = 0
             self.z = 0
-            return
-        self.x = x / norm
-        self.y = y / norm
-        self.z = z / norm
+        else:
+            self.x = x / norm
+            self.y = y / norm
+            self.z = z / norm
 
     @classmethod
     def from_array(cls, vector):
@@ -259,14 +259,15 @@ class Target:
         obscured_times = []
 
         for t_idx, t in enumerate(time_points):
-            missile_pos_t = missile_pos.to_array()[t_idx]
+            missile_pos_t = missile_pos[t_idx]
             all_points_obscured = True
 
             for point in self.sample_points:
                 point_obscured = False
-
+                print(point)
                 # 检查从导弹到目标点的连线是否经过任何烟幕
                 for smoke in smoke_grenades:
+                    print(f"{t:.1f}",smoke.smoke_centers[t_idx],missile_pos_t)
                     if smoke.is_effective_at_time(t) and smoke.smoke_centers[t_idx] is not None:
                         # 计算烟幕中心到连线的距离
                         smoke_center = smoke.smoke_centers[t_idx].to_array()
@@ -294,10 +295,11 @@ class Target:
 
                         # 距离
                         distance = np.linalg.norm(smoke_center - closest_point)
-
+                        print(f"{t:.1f}", t_idx, smoke.id, distance)
                         if distance <= SMOKE_EFFECTIVE_RADIUS:
                             point_obscured = True
                             break
+                        print(f"{t:.1f}", point_obscured)
 
                 if not point_obscured:
                     all_points_obscured = False
@@ -305,6 +307,7 @@ class Target:
 
             obscured_times.append(all_points_obscured)
 
+        # print("gun",smoke_grenades[0].smoke_centers[int(91)],self.sample_points[1],missile_pos[int(91)])
         return obscured_times
 
 
@@ -325,9 +328,9 @@ class Simulation:
         """初始化模拟环境"""
         # 创建导弹
         self.missiles = [
-            Missile("M1", Point3D(20000, 0, 2000)),
-            Missile("M2", Point3D(19000, 600, 2100)),
-            Missile("M3", Point3D(18000, -600, 1900))
+            Missile("M1", Point3D(20000, 0, 2000))
+            # Missile("M2", Point3D(19000, 600, 2100)),
+            # Missile("M3", Point3D(18000, -600, 1900))
         ]
 
         # 预创建烟幕弹
@@ -336,11 +339,11 @@ class Simulation:
 
         # 创建无人机
         self.uav_directions = [
-            Direction.from_array(-FY1_INIT_POS),
+            Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
         ]
 
         self.uavs = [
-            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120, self.uav_directions[0], self.smoke_grenades[0:self.num_smokes_per_uav]),
+            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120, self.uav_directions[0], self.smoke_grenades[0:1]),
             # UAV("FY2", Point3D(12000, 1400, 1400)),
             # UAV("FY3", Point3D(6000, -3000, 700)),
             # UAV("FY4", Point3D(11000, 2000, 1800)),
@@ -359,7 +362,7 @@ class Simulation:
         if len(drop_times) != len(detonation_times) or len(drop_times) != len(self.uavs) * self.num_smokes_per_uav:
             raise ValueError("投弹时间和起爆时间数量不匹配")
 
-        # # 清空之前的烟幕弹
+        # 清空之前的烟幕弹
         # self.smoke_grenades = []
 
         # 投放烟幕弹
@@ -378,10 +381,18 @@ class Simulation:
         for missile in self.missiles:
             trajectory = missile.simulate_trajectory(self.time_points)
             missile_trajectories.append(trajectory)
+        
+        for missile in self.missiles:
+            for pos in missile.trajectory:
+                print(pos)
 
         # 模拟烟幕
         for smoke in self.smoke_grenades:
             smoke.simulate_smoke(self.time_points)
+
+        for index, time_point in enumerate(self.time_points):
+            print(time_point)
+            print(smoke.smoke_centers[int(index)])
 
         # 评估遮蔽效果
         results = []
@@ -459,7 +470,7 @@ if __name__ == "__main__":
     sim.initialize()
 
     # 设置时间点（从0到100秒，步长0.1秒）
-    sim.set_time_points(0, 100, 0.1)
+    sim.set_time_points(0, 26, 0.1)
 
     # 定义一个简单的策略（所有无人机在10秒和11秒投弹，立即起爆）
     drop_times = [
