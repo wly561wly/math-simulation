@@ -257,10 +257,8 @@ class Target:
 
             for point in self.sample_points:
                 point_obscured = False
-                print(point)
                 # 检查从导弹到目标点的连线是否经过任何烟幕
                 for smoke in smoke_grenades:
-                    print(f"{t:.1f}",smoke.smoke_centers[t_idx],missile_pos_t)
                     if smoke.is_effective_at_time(t) and smoke.smoke_centers[t_idx] is not None:
                         # 计算烟幕中心到连线的距离
                         smoke_center = smoke.smoke_centers[t_idx].to_array()
@@ -288,11 +286,9 @@ class Target:
 
                         # 距离
                         distance = np.linalg.norm(smoke_center - closest_point)
-                        print(f"{t:.1f}", t_idx, smoke.id, distance)
                         if distance <= SMOKE_EFFECTIVE_RADIUS:
                             point_obscured = True
                             break
-                        print(f"{t:.1f}", point_obscured)
 
                 if not point_obscured:
                     all_points_obscured = False
@@ -307,11 +303,12 @@ class Target:
 class Simulation:
     """模拟类"""
 
-    def __init__(self):
+    def __init__(self, uav_directions, uav_speed):
         self.missiles = []
         self.uavs = []
         self.smoke_grenades = []
-        self.uav_directions = []
+        self.uav_directions = uav_directions
+        self.uav_speed = uav_speed
         self.target = Target()
         self.time_points = []
         self.num_smokes_per_uav = 1
@@ -331,12 +328,12 @@ class Simulation:
         self.smoke_grenades = [SmokeGrenade(i) for i in range(num_smokes)]
 
         # 创建无人机
-        self.uav_directions = [
-            Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
-        ]
+        # self.uav_directions = [
+        #     Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
+        # ]
 
         self.uavs = [
-            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120, self.uav_directions[0], self.smoke_grenades[0:1]),
+            UAV("FY1", Point3D.from_array(FY1_INIT_POS), self.uav_speed[0], self.uav_directions[0], self.smoke_grenades[0:1]),
             # UAV("FY2", Point3D(12000, 1400, 1400)),
             # UAV("FY3", Point3D(6000, -3000, 700)),
             # UAV("FY4", Point3D(11000, 2000, 1800)),
@@ -374,18 +371,10 @@ class Simulation:
         for missile in self.missiles:
             trajectory = missile.simulate_trajectory(self.time_points)
             missile_trajectories.append(trajectory)
-        
-        for missile in self.missiles:
-            for pos in missile.trajectory:
-                print(pos)
 
         # 模拟烟幕
         for smoke in self.smoke_grenades:
             smoke.simulate_smoke(self.time_points)
-
-        for index, time_point in enumerate(self.time_points):
-            print(time_point)
-            print(smoke.smoke_centers[int(index)])
 
         # 评估遮蔽效果
         results = []
@@ -459,11 +448,17 @@ class Simulation:
 # 使用示例
 if __name__ == "__main__":
     # 创建模拟
-    sim = Simulation()
+    uav_directions = [
+        Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
+    ]
+    uav_speeds = [
+        120,
+    ]
+    sim = Simulation(uav_directions, uav_speeds)
     sim.initialize()
 
-    # 设置时间点（从0到100秒，步长0.1秒）
-    sim.set_time_points(0, 26, 0.1)
+    # 设置时间点（从0到100秒，步长0.02秒）
+    sim.set_time_points(0, 70, 0.02)
 
     # 定义一个简单的策略（所有无人机在10秒和11秒投弹，立即起爆）
     drop_times = [
@@ -480,6 +475,7 @@ if __name__ == "__main__":
         for i, missile in enumerate(sim.missiles):
             obscured_count = sum(results[i])
             total_time = len(results[i])
+            print(obscured_count, total_time)
             print(f"{missile.name}: 遮蔽时间比例 {obscured_count / total_time:.2%}")
 
     # 可视化第一个导弹的模拟结果
