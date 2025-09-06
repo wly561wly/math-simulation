@@ -10,15 +10,17 @@ if __name__ == '__main__':
 	sim.set_time_points(0, 80, step=0.015)
 
 	num_smokes = 3
-	# 变量顺序：[drop1, drop2, drop3, det1, det2, det3]
+	# 变量顺序：solution: [speed, direction, drop_time_1, drop_time_2, drop_time_3, detonation_time_1, detonation_time_2, detonation_time_3]
 	bounds_q3 = [
+		(MIN_UAV_SPEED, MAX_UAV_SPEED),  # speed
+		(180, 210),  # direction
 		(0, 14), (0, 14), (0, 14),   # 投弹时间
 		(0, 14), (0, 14), (0, 14),   # 起爆时间
 	]
 
 	def obj_func_q3(x):
-		drop = x[:num_smokes]
-		det = x[num_smokes:]
+		drop = x[2:2+num_smokes]
+		det = x[2+num_smokes:]
 		# 投弹时间递增且间隔>=1
 		if not (drop[0] < drop[1] < drop[2]):
 			return 1e6
@@ -31,8 +33,8 @@ if __name__ == '__main__':
 	result_q3 = differential_evolution(
 		obj_func_q3, bounds_q3,
 		strategy='best1bin',
-		maxiter=80,
-		popsize=25,
+		maxiter=200,
+		popsize=100,
 		disp=True,
 		polish=True,
 		seed=42,

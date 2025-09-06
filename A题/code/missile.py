@@ -311,7 +311,7 @@ class Simulation:
                 direction_vec = np.array([np.cos(angle_rad), np.sin(angle_rad), 0])
                 uav_direction = Direction.from_array(direction_vec)
             elif "direction_vec" in uav_config:
-                uav_direction = Direction.from_array(uav_config["direction_vec"])
+                uav_direction = uav_config["direction_vec"]
             else:
                 uav_direction = Direction(0,0,0) # 默认方向
 
@@ -431,20 +431,19 @@ class Simulation:
     def evaluate_solution_q3(self, solution):
         """
         评估一个解的效果，用于问题3：FY1投放3枚烟幕弹，优化投弹时间和起爆时间。
-        solution: [drop_time_1, drop_time_2, drop_time_3, detonation_time_1, detonation_time_2, detonation_time_3]
+        solution: [speed, direction, drop_time_1, drop_time_2, drop_time_3, detonation_time_1, detonation_time_2, detonation_time_3]
         FY1的速度和方向是固定的
         """
         num_smokes = 3
-        drop_times = solution[:num_smokes]
-        detonation_times = solution[num_smokes:]
+        uav_speed = solution[0]
+        uav_direction_angle_deg = solution[1]
+        drop_times = solution[2:num_smokes+2]
+        detonation_times = solution[num_smokes+2:]
 
         # 固定FY1的速度和方向 (例如使用问题2优化出的最优值，或者一个默认值)
-        # 这里假设使用一个预设的、相对合理的固定速度和方向
-        fixed_uav_speed = 100 # 可以调整
-        fixed_uav_direction_angle_deg = 180 # 可以调整
 
         uav_configs = [
-            {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": fixed_uav_speed, "direction_angle_deg": fixed_uav_direction_angle_deg, "num_smokes": num_smokes}
+            {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": uav_speed, "direction_angle_deg": uav_direction_angle_deg, "num_smokes": num_smokes}
         ]
         missile_configs = [{"name": "M1", "initial_pos": M1_INIT_POS}]
         self.initialize(uav_configs, missile_configs)
@@ -463,26 +462,20 @@ class Simulation:
     def evaluate_solution_q4(self, solution):
         """
         评估一个解的效果，用于问题4：FY1、FY2、FY3各投放1枚烟幕弹，优化投弹时间和起爆时间。
-        solution: [drop_time_fy1, drop_time_fy2, drop_time_fy3, det_time_fy1, det_time_fy2, det_time_fy3]
-        无人机速度和方向固定
+        solution: [speed_fy1, speed_fy2, speed_fy3, 
+                   direction_fy1, direction_fy2, direction_fy3,
+            drop_time_fy1, drop_time_fy2, drop_time_fy3, det_time_fy1, det_time_fy2, det_time_fy3]
         """
         num_uavs = 3
         num_smokes_per_uav = 1
-        all_drop_times = solution[:num_uavs * num_smokes_per_uav]
-        all_detonation_times = solution[num_uavs * num_smokes_per_uav:]
-
-        # 固定无人机的速度和方向
-        fixed_uav_speed = 100 # 示例速度
-        # 假设无人机初始方向是朝向目标的简化方向
-        fy1_dir = Direction.from_array(TARGET_POS - FY1_INIT_POS)
-        fy2_dir = Direction.from_array(TARGET_POS - FY2_INIT_POS)
-        fy3_dir = Direction.from_array(TARGET_POS - FY3_INIT_POS)
+        all_drop_times = solution[6:num_uavs * num_smokes_per_uav+6]
+        all_detonation_times = solution[num_uavs * num_smokes_per_uav+6:]
 
 
         uav_configs = [
-            {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": fixed_uav_speed, "direction_vec": fy1_dir.to_array(), "num_smokes": 1},
-            {"name": "FY2", "initial_pos": FY2_INIT_POS, "speed": fixed_uav_speed, "direction_vec": fy2_dir.to_array(), "num_smokes": 1},
-            {"name": "FY3", "initial_pos": FY3_INIT_POS, "speed": fixed_uav_speed, "direction_vec": fy3_dir.to_array(), "num_smokes": 1},
+            {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": solution[0], "direction_vec": rad2dir(angle2rad(solution[3])), "num_smokes": 1},
+            {"name": "FY2", "initial_pos": FY2_INIT_POS, "speed": solution[1], "direction_vec": rad2dir(angle2rad(solution[4])), "num_smokes": 1},
+            {"name": "FY3", "initial_pos": FY3_INIT_POS, "speed": solution[2], "direction_vec": rad2dir(angle2rad(solution[5])), "num_smokes": 1},
         ]
         missile_configs = [{"name": "M1", "initial_pos": M1_INIT_POS}]
         self.initialize(uav_configs, missile_configs)
@@ -527,6 +520,9 @@ class Simulation:
         # 构建UAV配置列表
         initial_uav_positions = [FY1_INIT_POS, FY2_INIT_POS, FY3_INIT_POS, FY4_INIT_POS, FY5_INIT_POS]
 
+def angle2rad(angle_deg):
+    return np.deg2rad(angle_deg)
+
 def rad2dir(r):
     return Direction.from_array(np.array([np.cos(r), np.sin(r), 0]))
 
@@ -541,7 +537,7 @@ if __name__ == "__main__":
         # 120,
         139.99
     ]
-    sim = Simulation()
+    sim = Simulsation()
     sim.initialize(
         uav_configs=[
             {
@@ -558,7 +554,10 @@ if __name__ == "__main__":
     )
 
     # 设置时间点（从0到100秒，步长0.1秒）
-    sim.set_time_points(0, 70, 0.1)
+    start_time= 0
+    end_time = 70
+    step = 0.1
+    sim.set_time_points(start_time, end_time, step)
 
     # 定义一个简单的策略（所有无人机在10秒和11秒投弹，立即起爆）
     drop_times = [
@@ -580,4 +579,5 @@ if __name__ == "__main__":
             total_time = len(results[i])
             print(obscured_count, total_time)
             print(f"{missile.name}: 遮蔽时间比例 {obscured_count / total_time:.2%}")
+            print(f"{missile.name}: 遮蔽总时间 {obscured_count * step:.2f} 秒")
 
