@@ -87,6 +87,7 @@ class SmokeGrenade:
 
         # 烟幕弹尚未引爆
         if t < self.detonation_time:
+            return None
             fall_time = t - self.drop_time # 下落时间
             # 自由落体运动
             z = self.drop_position.z - 0.5 * GRAVITY * fall_time ** 2
@@ -103,10 +104,9 @@ class SmokeGrenade:
             # 烟幕有效期内
             if smoke_duration <= SMOKE_EFFECTIVE_TIME:
                 fall_during_detonation = 0.5 * GRAVITY * (self.detonation_time - self.drop_time) ** 2
-                if fall_during_detonation <= 0:
+                z = self.drop_position.z - fall_during_detonation - SMOKE_SINK_SPEED * smoke_duration
+                if z < 0:
                     z = 0
-                else:
-                    z = self.drop_position.z - fall_during_detonation - SMOKE_SINK_SPEED * smoke_duration
                 return Point3D(self.detonation_position.x, self.detonation_position.y, z)
             # 烟幕已失效
             else:
@@ -119,9 +119,12 @@ class SmokeGrenade:
             self.smoke_centers.append(self.get_smoke_center(t))
         return self.smoke_centers
 
-    def is_effective_at_time(self, t):
-        """判断烟幕在时间t是否有效"""
-        return t - self.detonation_time <= SMOKE_EFFECTIVE_TIME
+    # def is_effective_at_time(self, t):
+    #     """判断烟幕在时间t是否有效"""
+    #     if t < self.detonation_time:
+    #         return False
+    #     print(f"{t:.2f} after drop")
+    #     return t - self.detonation_time <= SMOKE_EFFECTIVE_TIME
 
 
 class UAV:
@@ -404,6 +407,8 @@ class Simulation:
         # 确保每次迭代都重新创建UAV实例，更新其速度和方向
         uav_configs = [
             {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": uav_speed, "direction_angle_deg": uav_direction_angle_deg, "num_smokes": 1}
+            #{"name": "FY2", "initial_pos": FY2_INIT_POS, "speed": uav_speed, "direction_angle_deg": uav_direction_angle_deg, "num_smokes": 1}
+            #{"name": "FY3", "initial_pos": FY3_INIT_POS, "speed": uav_speed, "direction_angle_deg": uav_direction_angle_deg, "num_smokes": 1}
         ]
         missile_configs = [{"name": "M1", "initial_pos": M1_INIT_POS}]
         self.initialize(uav_configs, missile_configs)
@@ -440,7 +445,6 @@ class Simulation:
         drop_times = solution[2:num_smokes+2]
         detonation_times = solution[num_smokes+2:]
 
-        # 固定FY1的速度和方向 (例如使用问题2优化出的最优值，或者一个默认值)
 
         uav_configs = [
             {"name": "FY1", "initial_pos": FY1_INIT_POS, "speed": uav_speed, "direction_angle_deg": uav_direction_angle_deg, "num_smokes": num_smokes}
@@ -525,6 +529,9 @@ def angle2rad(angle_deg):
 
 def rad2dir(r):
     return Direction.from_array(np.array([np.cos(r), np.sin(r), 0]))
+
+def angle2dir(angle_deg):
+    return rad2dir(angle2rad(angle_deg))
 
 # 使用示例
 if __name__ == "__main__":

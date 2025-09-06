@@ -30,8 +30,10 @@ class Target:
         self.num_points = num_points
         self.sample_points = self.generate_sample_points()
 
-    def generate_sample_points(self) -> List[Point3D]:
+    def generate_sample_points(self, seed: int = 4) -> List[Point3D]:
         """用 trimesh 生成表面采样点"""
+        np.random.seed(seed)
+
         mesh = trimesh.creation.cylinder(
             radius=self.radius,
             height=self.height,
@@ -97,7 +99,7 @@ class Target:
                 # 检查从导弹到目标点的连线是否经过任何烟幕
                 for smoke in smoke_grenades:
                     # print(f"{t:.1f}",smoke.smoke_centers[t_idx],missile_pos_t)
-                    if smoke.is_effective_at_time(t) and smoke.smoke_centers[t_idx] is not None:
+                    if t - smoke.detonation_time <= SMOKE_EFFECTIVE_TIME and t - smoke.detonation_time >= 0 and smoke.smoke_centers[t_idx] is not None:
                         # 计算烟幕中心到连线的距离
                         smoke_center = smoke.smoke_centers[t_idx].to_array()
                         missile_pos_arr = missile_pos_t.to_array()

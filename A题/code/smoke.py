@@ -290,11 +290,13 @@ class Simulation:
 
         # 创建无人机
         self.uav_directions = [
-            Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
+            #Direction.from_array(np.array([-FY1_INIT_POS[0], -FY1_INIT_POS[1], 0])),
+            angle2dir(5.899797),
+            # Direction.from_array(np.array([0.99, 0.12, 0])),
         ]
 
         self.uavs = [
-            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120, self.uav_directions[0], self.smoke_grenades[0:1]),
+            UAV("FY1", Point3D.from_array(FY1_INIT_POS), 120.133844, self.uav_directions[0], self.smoke_grenades[0:1]),
             # UAV("FY2", Point3D(12000, 1400, 1400)),
             # UAV("FY3", Point3D(6000, -3000, 700)),
             # UAV("FY4", Point3D(11000, 2000, 1800)),
@@ -406,6 +408,14 @@ class Simulation:
     #     plt.title(f'Simulation for {self.missiles[missile_idx].name}')
     #     plt.show()
 
+def angle2rad(angle_deg):
+    return np.deg2rad(angle_deg)
+
+def rad2dir(r):
+    return Direction.from_array(np.array([np.cos(r), np.sin(r), 0]))
+
+def angle2dir(angle_deg):
+    return rad2dir(angle2rad(angle_deg))
 
 # 使用示例
 if __name__ == "__main__":
@@ -413,15 +423,15 @@ if __name__ == "__main__":
     sim = Simulation()
     sim.initialize()
 
-    # 设置时间点（从0到100秒，步长0.1秒）
-    sim.set_time_points(0, 10, 0.01)
+    # 设置时间点（从0到67秒，步长0.01秒）
+    total_time = 67
+    sim.set_time_points(0, total_time, 0.01)
 
-    # 定义一个简单的策略（所有无人机在10秒和11秒投弹，立即起爆）
     drop_times = [
-        1.5
+        0.385646  
     ]
     detonation_times = [
-        5.1
+        0.906826
     ]
 
     # 运行模拟
@@ -431,7 +441,8 @@ if __name__ == "__main__":
         for i, missile in enumerate(sim.missiles):
             obscured_count = sum(results[i])
             total_time = len(results[i])
-            print(f"{missile.name}: 遮蔽时间比例 {obscured_count / total_time:.2%}")
+            print(f"{missile.name}: 遮蔽时间比例 {obscured_count / total_time:.5%}")
+            print(f"{obscured_count*0.01:.5f}")
 
     # 可视化第一个导弹的模拟结果
     # sim.visualize(0)

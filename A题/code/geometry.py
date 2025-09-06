@@ -50,3 +50,5 @@ class Direction:
 
     def __repr__(self):
         return f"Direction(x={self.x:.3f}, y={self.y:.3f}, z={self.z:.3f})"
+    def to_angle(self):
+        return np.arctan2(self.y, self.x)
