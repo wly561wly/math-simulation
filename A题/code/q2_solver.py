@@ -1,7 +1,7 @@
 
 import numpy as np
 from scipy.optimize import differential_evolution
-from missile import Simulation, MIN_UAV_SPEED, MAX_UAV_SPEED
+from model import Simulation, MIN_UAV_SPEED, MAX_UAV_SPEED
 import pandas as pd
 import matplotlib.pyplot as plt
 import os
@@ -12,24 +12,40 @@ import itertools
 matplotlib.rcParams['font.sans-serif'] = ['SimHei', 'Microsoft YaHei', 'Arial Unicode MS']
 
 def evolution():
-    # 创建仿真对象
+    """
+    使用差分进化算法优化无人机投弹参数以最大化遮蔽时间。
+
+    优化变量包括：
+        - 无人机速度
+        - 无人机方向角度
+        - 投弹时间
+        - 起爆时间
+
+    步骤说明：
+        1. 设置优化变量边界和约束（起爆时间 >= 投弹时间）。
+        2. 定义目标函数（遮蔽时间的相反数，便于最小化）。
+        3. 记录每一代的最优和平均适应度及参数。
+        4. 调用 scipy.optimize.differential_evolution 进行全局优化。
+        5. 输出最优解及其遮蔽时间。
+
+    Returns:
+        None
+    """
     sim = Simulation()
-    # 设置仿真时间区间
     sim.set_time_points(0, 80, step=0.01)
 
     # 定义优化变量边界：[uav_speed, uav_direction_angle_deg, drop_time, detonation_time]
     bounds = [
         (MIN_UAV_SPEED, MAX_UAV_SPEED),  # 无人机速度
-        (145, 0),  # 无人机方向角度
-        (5, 30),  # 投弹时间
-        (15, 35),  # 起爆时间
+        (0, 360),  # 无人机方向角度
+        (0, 10),  # 投弹时间
+        (0, 14),  # 起爆时间
     ]
 
-    # 约束：起爆时间 >= 投弹时间
     def constraint_fun(x):
         return x[3] - x[2]
 
-    # 记录每一代的统计数据
+    # 记录每一代的统计数
     history = {
         'generation': [],
         'best_fitness': [],
@@ -38,7 +54,6 @@ def evolution():
         'mean_params': [],
     }
 
-    # 包装目标函数，便于收集每一代数据
     def make_callback(history):
         def callback(xk, convergence=None):
             # xk: 当前最优个体
@@ -52,10 +67,7 @@ def evolution():
             history['best_params'].append(xk.copy())
 
         return callback
-
-    # 用于收集每一代的平均fitness和参数
-    # 由于scipy的differential_evolution没有直接暴露种群，只能通过monotonic callback和目标函数日志间接收集
-    # 这里我们用一个全局变量暂存每一代的所有fitness
+    
     current_gen_fitness = []
     current_gen_params = []
     last_gen = [0]
@@ -65,14 +77,10 @@ def evolution():
             val = 1e6
         else:
             val = sim.evaluate_solution_q2(x)
-        # 记录本次评估
         current_gen_fitness.append(-val)
         current_gen_params.append(x.copy())
-        if val < -4.45:
-            print(f"评估: speed={x[0]:.2f}, angle={x[1]:.2f}, drop={x[2]:.2f}, det={x[3]:.2f} -> {-val:.2f}")
         return val
 
-    # 自定义回调函数，统计每一代的平均fitness和参数
     def my_callback(xk, convergence=None):
         gen = len(history['generation'])
         # 统计本代平均
@@ -87,15 +95,14 @@ def evolution():
         history['mean_fitness'].append(mean_fit)
         history['best_params'].append(xk.copy())
         history['mean_params'].append(mean_param)
-        # 清空本代数据
+
         current_gen_fitness.clear()
         current_gen_params.clear()
 
-    # 使用差分进化进行全局优化，提升参数
     result = differential_evolution(
         obj_func, bounds,
         strategy='best1bin',
-        mutation=0.8,  # 增大变异因子
+        mutation=0.8,  
         recombination=0.5,
         maxiter=100,
         popsize=30,
@@ -111,7 +118,22 @@ def evolution():
 
 def search_parallel(best_solution, sim, search_range=None, step_size=None):
     """
-    在最优解附近进行并行的网格搜索，保存最优的10组解，并为下一次搜索提供智能建议。
+    在最优解附近进行并行网格搜索，寻找更优的无人机投弹参数组合。
+
+    Args:
+        best_solution (list[float]): 当前最优解参数 [速度, 角度, 投弹时间, 起爆时间]。
+        sim (Simulation): 仿真对象，用于评估解的优劣。
+        search_range (list[tuple], optional): 每个参数的相对搜索范围 (min_delta, max_delta)，默认为预设值。
+        step_size (list[float], optional): 每个参数的搜索步长，默认为预设值。
+
+    步骤说明：
+        1. 以最优解为中心，生成参数网格。
+        2. 并行评估所有满足约束的参数组合。
+        3. 输出并保存遮蔽时间最优的前10组参数。
+        4. 根据最优解分布，智能建议下一轮搜索的中心、范围和步长。
+
+    Returns:
+        None
     """
     if search_range is None:
         search_range = [
@@ -126,8 +148,6 @@ def search_parallel(best_solution, sim, search_range=None, step_size=None):
     dim = len(best_solution)
     assert len(search_range) == dim and len(step_size) == dim, "维度不匹配"
 
-    # --- 修改点 1: 生成所有待评估的网格点 ---
-    # 生成每个维度的点
     grids = [
         np.arange(
             max(best_solution[i] + search_range[i][0], MIN_UAV_SPEED if i == 0 else -np.inf),
@@ -137,19 +157,15 @@ def search_parallel(best_solution, sim, search_range=None, step_size=None):
         for i in range(dim)
     ]
                        
-    # 使用 itertools.product 高效生成所有组合
     all_solutions_to_check = list(itertools.product(*grids))
     
-    # 过滤掉不满足约束的解
     valid_solutions = [sol for sol in all_solutions_to_check if sol[3] >= sol[2] and sol[2] >= 0 and sol[3] >= 0]
     
     total_iterations = len(valid_solutions)
     print(f"网格搜索总点数 (满足约束): {total_iterations}")
 
-    # --- 修改点 2: 定义一个可以被并行调用的 "工作函数" ---
     def evaluate_point(solution):
         """评估单个点，返回 fitness 和 solution"""
-        # 在子进程中重新初始化 Simulation 对象
         local_sim = Simulation()
         local_sim.set_time_points(0, 80, step=0.01)
 
@@ -159,18 +175,12 @@ def search_parallel(best_solution, sim, search_range=None, step_size=None):
         fitness = local_sim.evaluate_solution_q2(list(solution))
         return (fitness, list(solution))
 
-    # --- 修改点 3: 使用 joblib.Parallel 并行执行所有评估 ---
-    # n_jobs=-1 表示使用所有可用的 CPU 核心
-    # backend="loky" 是 joblib 默认的健壮后端
     print(f"开始并行计算，使用 {os.cpu_count()} 个CPU核心...")
     
-    # 使用 delayed 将函数和其参数包装起来，以便并行执行
     tasks = (delayed(evaluate_point)(sol) for sol in valid_solutions)
     
-    # 使用 tqdm 包装 Parallel 调用以显示进度条
     results = Parallel(n_jobs=-1, backend="loky")(tqdm(tasks, total=total_iterations))
     
-    # --- 后续处理与之前相同，但现在是基于并行计算的结果 ---
     
     print("\n" + "="*50)
     print("并行网格搜索完成！")
@@ -179,7 +189,6 @@ def search_parallel(best_solution, sim, search_range=None, step_size=None):
         print("警告: 未找到任何有效的解。")
         return
         
-    # 从所有结果中找到 fitness 最小的10个
     results.sort(key=lambda x: x[0])
     top_solutions = results[:10]
 
@@ -196,7 +205,6 @@ def search_parallel(best_solution, sim, search_range=None, step_size=None):
     df_top.to_excel(excel_path, index=False)
     print(f"\nTop {len(top_solutions)} 结果已保存到: {excel_path}")
 
-    # 根据 Top 10 解，给出下一次搜索的建议
     if len(top_solutions) < 2:
         print("\n找到的解太少，无法生成下一次搜索建议。")
         return
@@ -232,63 +240,12 @@ if __name__ == '__main__':
 
     evolution()
 
-    # best_solution = [136.411729, 305.760572, 7.989981, 12.359972]
-    # sim = Simulation()
-    # sim.set_time_points(0, 67, step=0.01)
-    #
-    # # 网格搜索
-    # search_parallel(best_solution, sim)
-
-    # # 保存优化过程数据到Excel
-    # save_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../../data'))
-    # os.makedirs(save_dir, exist_ok=True)
-    # save_path = os.path.join(save_dir, 'q2_plot_data.xlsx')
-    # df = pd.DataFrame({
-    #     'generation': history['generation'],
-    #     'best_fitness': history['best_fitness'],
-    #     'mean_fitness': history['mean_fitness'],
-    #     'best_speed': [p[0] for p in history['best_params']],
-    #     'best_angle': [p[1] for p in history['best_params']],
-    #     'best_drop_time': [p[2] for p in history['best_params']],
-    #     'best_det_time': [p[3] for p in history['best_params']],
-    #     'mean_speed': [p[0] for p in history['mean_params']],
-    #     'mean_angle': [p[1] for p in history['mean_params']],
-    #     'mean_drop_time': [p[2] for p in history['mean_params']],
-    #     'mean_det_time': [p[3] for p in history['mean_params']],
-    # })
-    # df.to_excel(save_path, index=False)
-    # print(f"过程数据已保存到: {save_path}")
-    #
-    # # 绘制收敛曲线
-    # plt.figure(figsize=(8,5))
-    # plt.plot(df['generation'], df['best_fitness'], label='Best遮蔽时间')
-    # plt.plot(df['generation'], df['mean_fitness'], label='Mean遮蔽时间', linestyle='--')
-    # plt.xlabel('迭代代数')
-    # plt.ylabel('遮蔽时间 (秒)')
-    # plt.title('遮蔽时间收敛曲线')
-    # plt.legend()
-    # plt.grid(True)
-    # plt.tight_layout()
-    # plt.savefig(os.path.join(save_dir, 'q2_convergence.png'))
-    # print(f"收敛曲线已保存到: {os.path.join(save_dir, 'q2_convergence.png')}")
-    #
-    # # 其他参数-遮蔽时间关系图
-    # fig, axs = plt.subplots(2,2, figsize=(10,8))
-    # axs[0,0].plot(df['generation'], df['best_speed'], label='Best Speed')
-    # axs[0,0].set_ylabel('无人机速度')
-    # axs[0,1].plot(df['generation'], df['best_angle'], label='Best Angle')
-    # axs[0,1].set_ylabel('无人机角度')
-    # axs[1,0].plot(df['generation'], df['best_drop_time'], label='Best Drop Time')
-    # axs[1,0].set_ylabel('投弹时间')
-    # axs[1,1].plot(df['generation'], df['best_det_time'], label='Best Det Time')
-    # axs[1,1].set_ylabel('起爆时间')
-    # for ax in axs.flat:
-    #     ax.set_xlabel('迭代代数')
-    #     ax.grid(True)
-    # plt.suptitle('最优参数随迭代变化')
-    # plt.tight_layout(rect=[0,0,1,0.96])
-    # plt.savefig(os.path.join(save_dir, 'q2_params_vs_gen.png'))
-    # print(f"参数变化图已保存到: {os.path.join(save_dir, 'q2_params_vs_gen.png')}")
+    best_solution = [136.411729, 305.760572, 7.989981, 12.359972]
+    sim = Simulation()
+    sim.set_time_points(0, 67, step=0.01)
+    
+    # 网格搜索
+    search_parallel(best_solution, sim)
 
 # FY 1
 # 120.133844 5.899797   0.385646  0.906826           4.57

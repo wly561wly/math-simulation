@@ -1,6 +1,6 @@
 import numpy as np
 from scipy.optimize import differential_evolution
-from missile import Simulation, FY1_INIT_POS, FY2_INIT_POS, FY3_INIT_POS, M1_INIT_POS, MIN_UAV_SPEED, MAX_UAV_SPEED
+from model import Simulation, FY1_INIT_POS, FY2_INIT_POS, FY3_INIT_POS, M1_INIT_POS, MIN_UAV_SPEED, MAX_UAV_SPEED
 
 def solve_q4():
     sim = Simulation()
@@ -30,7 +30,6 @@ def solve_q4():
         drop_times = x[num_uavs * 2:num_uavs * 3]
         det_times = x[num_uavs * 3:]
 
-        # 投弹时间递增且间隔合理
         if not (drop_times[0] < drop_times[1] < drop_times[2]):
             return 1e6
         if drop_times[1] - drop_times[0] < 1 or drop_times[2] - drop_times[1] < 1:
@@ -42,7 +41,6 @@ def solve_q4():
         solution = list(speeds) + list(directions) + list(drop_times) + list(det_times)
         result = sim.evaluate_solution_q4(solution)
 
-        # 确保返回值是标量
         if not isinstance(result, (int, float)):
             raise ValueError("目标函数返回值必须是标量")
         return result
@@ -73,15 +71,6 @@ if __name__ == '__main__':
 # 问题4最优遮蔽时间(秒): 7.0
 
 # FY 2
-# 最优解: [139.42190727 309.43555027   8.70563559  12.71943348]
-# 最优遮蔽时间(秒): 3.98
-
-# 最优解: [135.28508844 301.61725262   7.14012639  11.84073993]
-# 最优遮蔽时间(秒): 3.98
-
-# 最优解: [124.69132828 303.99498834   8.67015512  13.23201924]
-# 最优遮蔽时间(秒): 3.95
-
 # 138.289547 306.538942   8.003788 12.310118           4.05
 # 134.114075 304.759192   7.953418 12.404078           4.03
 # 138.637503 307.132192   8.104528 12.372758           4.03

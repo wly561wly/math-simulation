@@ -95,28 +95,22 @@ class Target:
 
             for point in self.sample_points:
                 point_obscured = False
-                # print(point)
-                # 检查从导弹到目标点的连线是否经过任何烟幕
                 for smoke in smoke_grenades:
                     # print(f"{t:.1f}",smoke.smoke_centers[t_idx],missile_pos_t)
                     if t - smoke.detonation_time <= SMOKE_EFFECTIVE_TIME and t - smoke.detonation_time >= 0 and smoke.smoke_centers[t_idx] is not None:
-                        # 计算烟幕中心到连线的距离
+
                         smoke_center = smoke.smoke_centers[t_idx].to_array()
                         missile_pos_arr = missile_pos_t.to_array()
                         point_arr = point.to_array()
 
-                        # 计算点到直线的距离
                         line_vec = point_arr - missile_pos_arr
                         line_len = np.linalg.norm(line_vec)
                         line_dir = line_vec / line_len
 
-                        # 烟幕中心到直线的向量
                         smoke_to_line = smoke_center - missile_pos_arr
 
-                        # 投影长度
                         projection = np.dot(smoke_to_line, line_dir)
 
-                        # 最近点
                         if projection < 0:
                             closest_point = missile_pos_arr
                         elif projection > line_len:
@@ -124,21 +118,17 @@ class Target:
                         else:
                             closest_point = missile_pos_arr + projection * line_dir
 
-                        # 距离
                         distance = np.linalg.norm(smoke_center - closest_point)
-                        # print(f"{t:.1f}", t_idx, smoke.id, distance)
                         if distance <= SMOKE_EFFECTIVE_RADIUS:
                             point_obscured = True
                             break
-                        # print(f"{t:.1f}", point_obscured)
 
                 if not point_obscured:
                     all_points_obscured = False
                     break
-            # print(f"{t:.2f}", all_points_obscured)
+            print(f"{t:.2f}", all_points_obscured)
             obscured_times.append(all_points_obscured)
 
-        # print("gun",smoke_grenades[0].smoke_centers[int(91)],self.sample_points[1],missile_pos[int(91)])
         return obscured_times
 
 # 使用示例
@@ -149,8 +139,4 @@ if __name__ == "__main__":
         height=TARGET_HEIGHT,
         num_points=SAMPLE_POINTS
     )
-    # print("前5个采样点:")
-    # for i, point in enumerate(target.sample_points[:5]):
-    #     print(f"{i+1}. {point}")
     target.visualize()  # 用 pyvista 可视化
-    # target.visualize_matplotlib()  # 用 matplotlib 可视化

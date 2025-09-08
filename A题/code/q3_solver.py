@@ -2,7 +2,7 @@
 
 import numpy as np
 from scipy.optimize import differential_evolution
-from missile import Simulation, MIN_UAV_SPEED, MAX_UAV_SPEED
+from model import Simulation, MIN_UAV_SPEED, MAX_UAV_SPEED
 
 if __name__ == '__main__':
 
@@ -55,23 +55,6 @@ if __name__ == '__main__':
 	print("问题3最优解:", result_q3.x)
 	print("问题3最优遮蔽时间(秒):", -result_q3.fun)
 
-# differential_evolution step 98: f(x)= -6.55
-# differential_evolution step 99: f(x)= -6.95
-# differential_evolution step 100: f(x)= -6.95
-# Polishing solution with 'L-BFGS-B'
-# 问题3最优解: [1.39513629e+02 1.79671985e+02 
-# 9.89741460e-02 3.39030013e+00
-#  5.81454994e+00 3.62906146e+00 8.46809812e+00 1.19308427e+01]
-# 问题3最优遮蔽时间(秒): 6.95
-
-# Polishing solution with 'L-BFGS-B'
-# 更新最优解: 遮蔽时间=6.620, 解=[136.69730308 179.83457942   0.22132221   3.32812438   5.42103263
-#    3.76199542   8.65448587  11.21309492]
-# 更新最优解: 遮蔽时间=6.630, 解=[136.69730308 179.83457943   0.22132222   3.32812438   5.42103263
-#    3.76199545   8.65448587  11.21309492]
-# 问题3最优解: [136.69730308 179.83457942   0.2213222    3.32812438   5.42103263
-#    3.76199542   8.65448587  11.21309492]
-# 问题3最优遮蔽时间(秒): 6.61
 
 # 更新最优解: 遮蔽时间=6.960, 解=[136.18004095 179.64748996   0.40414738   3.38895953   5.62596445
 #    4.24649639   8.44199701  11.59020009]
